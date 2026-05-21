@@ -178,7 +178,7 @@ minetest.register_globalstep(function(dtime)
                     },
                 }, function(result)
                     if not (result.succeeded and result.code == 200) then
-                        minetest.log("warning", "[plextoria_core] Heartbeat failed for " .. name)
+                        minetest.log("warning", "[plextoria_core] Heartbeat failed for " .. name .. " (code " .. result.code .. ")")
                     end
                 end)
             end
