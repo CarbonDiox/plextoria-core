@@ -186,12 +186,3 @@ minetest.register_globalstep(function(dtime)
     end
 end)
 
--- Debug: confirm Lua runtime is alive
-local tick = 0
-minetest.register_globalstep(function(dtime)
-    tick = tick + dtime
-    if tick >= 5 then
-        tick = 0
-        minetest.log("action", "[plextoria_core] heartbeat - players: " .. #minetest.get_connected_players())
-    end
-end)
