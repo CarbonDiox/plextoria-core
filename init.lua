@@ -159,6 +159,33 @@ minetest.register_on_leaveplayer(function(player)
     minetest.log("action", "[plextoria_core] Player left: " .. name)
 end)
 
+-- Heartbeat: update lastHeartbeat for all online players every 60 seconds
+local heartbeat_tick = 0
+minetest.register_globalstep(function(dtime)
+    heartbeat_tick = heartbeat_tick + dtime
+    if heartbeat_tick >= 60 then
+        heartbeat_tick = 0
+        for name, session in pairs(player_sessions) do
+            if session.sessionId then
+                http.fetch({
+                    url = "https://plextoria.com/api/internal/player/heartbeat",
+                    timeout = 5,
+                    method = "POST",
+                    data = minetest.write_json({ sessionId = session.sessionId }),
+                    extra_headers = {
+                        "Content-Type: application/json",
+                        "x-plextoria-secret: plex_int_KJ8mNqR2vX4wZpT6yHsA9bLcDgEuFj3k"
+                    },
+                }, function(result)
+                    if not (result.succeeded and result.code == 200) then
+                        minetest.log("warning", "[plextoria_core] Heartbeat failed for " .. name)
+                    end
+                end)
+            end
+        end
+    end
+end)
+
 -- Debug: confirm Lua runtime is alive
 local tick = 0
 minetest.register_globalstep(function(dtime)
