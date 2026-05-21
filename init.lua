@@ -7,7 +7,7 @@ end
 
 minetest.log("action", "[plextoria_core] Loaded successfully, HTTP API available")
 
--- Session table: username -> { id, username, plexstarBalance, sessionId, badges }
+-- Session table: username -> { id, username, plexstarBalance, sessionId, badges, isGuest }
 local player_sessions = {}
 
 local GAME_ID = minetest.get_worldpath():match("([^/]+)$")
@@ -27,6 +27,10 @@ local MOD_PRIVS = {
 
 local JUNIOR_MOD_PRIVS = {
     kick = true, teleport = true, bring = true, fly = true, fast = true,
+}
+
+local GUEST_PRIVS = {
+    interact = true,
 }
 
 local function get_privs_for_badges(badges)
@@ -50,6 +54,38 @@ minetest.register_on_joinplayer(function(player)
     local name = player:get_player_name()
     minetest.log("action", "[plextoria_core] Player joined: " .. name)
 
+    -- Guest flow
+    if name:sub(1, 6) == "Guest_" then
+        minetest.set_player_privs(name, GUEST_PRIVS)
+        minetest.log("action", "[plextoria_core] Guest joined: " .. name)
+
+        http.fetch({
+            url = "https://plextoria.com/api/internal/player/join",
+            timeout = 5,
+            method = "POST",
+            data = minetest.write_json({ username = name, gameId = GAME_ID }),
+            extra_headers = {
+                "Content-Type: application/json",
+                "x-plextoria-secret: plex_int_KJ8mNqR2vX4wZpT6yHsA9bLcDgEuFj3k"
+            },
+        }, function(result)
+            if result.succeeded and result.code == 200 then
+                local data = minetest.parse_json(result.data)
+                if data and data.sessionId then
+                    player_sessions[name] = {
+                        sessionId = data.sessionId,
+                        isGuest = true,
+                    }
+                    minetest.log("action", "[plextoria_core] Guest session created: " .. data.sessionId)
+                end
+            else
+                minetest.log("error", "[plextoria_core] Guest join failed for " .. name .. " (code " .. result.code .. ")")
+            end
+        end)
+        return
+    end
+
+    -- Registered user flow
     http.fetch({
         url = "https://plextoria.com/api/internal/player/join",
         timeout = 5,
@@ -69,6 +105,7 @@ minetest.register_on_joinplayer(function(player)
                     plexstarBalance = data.plexstarBalance,
                     sessionId = data.sessionId,
                     badges = data.badges or {},
+                    isGuest = false,
                 }
                 local sid = data.sessionId or "none"
                 minetest.log("action", "[plextoria_core] Identified " .. name .. " as user " .. data.id .. " (session " .. sid .. ")")
