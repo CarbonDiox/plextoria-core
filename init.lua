@@ -333,6 +333,11 @@ minetest.register_on_joinplayer(function(player)
                         end
                         minetest.log("action", "[plextoria_core] Granted creator privs to " .. name)
                     end
+                    local visitor_interact = minetest.settings:get("visitor_interact")
+                    if visitor_interact == "false" then
+                        enforced_privs["interact"] = nil
+                        minetest.log("action", "[plextoria_core] Stripped interact from " .. name .. " (visitor building disabled)")
+                    end
                     minetest.set_player_privs(name, enforced_privs)
                     minetest.log("action", "[plextoria_core] Enforced default_privs for " .. name .. " (" .. default_privs_str .. ")")
                 end
