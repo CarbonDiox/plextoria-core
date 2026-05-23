@@ -11,12 +11,15 @@ local player_sessions = {}
 
 local GAME_ID = minetest.get_worldpath():match("([^/]+)$")
 
-local ALL_PRIVS = {
-    kick = true, ban = true, privs = true, basic_privs = true,
-    protection_bypass = true, teleport = true, bring = true,
-    fly = true, noclip = true, fast = true, rollback = true,
-    server = true, debug = true, settime = true,
-}
+-- ALL_PRIVS is built dynamically at runtime so it covers every registered privilege
+-- including those from mods, without needing a hardcoded list
+local function get_all_privs()
+    local privs = {}
+    for priv, _ in pairs(minetest.registered_privileges) do
+        privs[priv] = true
+    end
+    return privs
+end
 
 local MOD_PRIVS = {
     kick = true, ban = true, protection_bypass = true,
@@ -50,7 +53,7 @@ local function get_privs_for_badges(badges)
     end
 
     if badge_set["administrator"] or badge_set["super-moderator"] then
-        return ALL_PRIVS
+        return get_all_privs()
     elseif badge_set["moderator"] then
         return MOD_PRIVS
     elseif badge_set["trainee"] then
