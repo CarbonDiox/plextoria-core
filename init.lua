@@ -7,17 +7,15 @@ end
 
 minetest.log("action", "[plextoria_core] Loaded successfully, HTTP API available")
 
--- Session table: username -> { id, username, plexstarBalance, sessionId, badges, isGuest }
 local player_sessions = {}
 
 local GAME_ID = minetest.get_worldpath():match("([^/]+)$")
 
--- Privilege sets by role
 local ALL_PRIVS = {
     kick = true, ban = true, privs = true, basic_privs = true,
     protection_bypass = true, teleport = true, bring = true,
     fly = true, noclip = true, fast = true, rollback = true,
-    server = true, debug = true,
+    server = true, debug = true, settime = true,
 }
 
 local MOD_PRIVS = {
@@ -32,6 +30,18 @@ local JUNIOR_MOD_PRIVS = {
 local GUEST_PRIVS = {
     interact = true,
 }
+
+local MOD_PATH = minetest.get_modpath("plextoria_core")
+local TEXTURES_PATH = MOD_PATH .. "/textures/"
+
+local function get_skin_texture(username)
+    local skin_file = TEXTURES_PATH .. "player_" .. username .. ".png"
+    if io.open(skin_file, "r") then
+        return "player_" .. username .. ".png"
+    end
+    minetest.log("warning", "[plextoria_core] Skin file missing for " .. username .. ", using default")
+    return "plextoria_default_skin.png"
+end
 
 local function get_privs_for_badges(badges)
     local badge_set = {}
@@ -59,6 +69,14 @@ minetest.register_on_joinplayer(function(player)
         minetest.set_player_privs(name, GUEST_PRIVS)
         minetest.log("action", "[plextoria_core] Guest joined: " .. name)
 
+        minetest.after(0.5, function()
+            local p = minetest.get_player_by_name(name)
+            if p then
+                p:set_properties({ textures = { "plextoria_default_skin.png" } })
+                minetest.log("action", "[plextoria_core] Applied default skin to guest " .. name)
+            end
+        end)
+
         http.fetch({
             url = "https://plextoria.com/api/internal/player/join",
             timeout = 5,
@@ -79,7 +97,7 @@ minetest.register_on_joinplayer(function(player)
                     minetest.log("action", "[plextoria_core] Guest session created: " .. data.sessionId)
                 end
             else
-                minetest.log("error", "[plextoria_core] Guest join failed for " .. name .. " (code " .. result.code .. ")")
+                minetest.log("error", "[plextoria_core] Guest join failed for " .. name .. " (code " .. tostring(result.code) .. ")")
             end
         end)
         return
@@ -110,23 +128,29 @@ minetest.register_on_joinplayer(function(player)
                 local sid = data.sessionId or "none"
                 minetest.log("action", "[plextoria_core] Identified " .. name .. " as user " .. data.id .. " (session " .. sid .. ")")
 
-                -- Grant staff privileges
                 local privs = get_privs_for_badges(data.badges or {})
                 if privs then
-                    local current = minetest.get_player_privs(name)
-                    for priv, _ in pairs(privs) do
-                        current[priv] = true
-                    end
-                    minetest.set_player_privs(name, current)
+                    minetest.set_player_privs(name, privs)
                     minetest.log("action", "[plextoria_core] Granted staff privs to " .. name)
                 end
+
+                minetest.after(0.5, function()
+                    local p = minetest.get_player_by_name(name)
+                    if p then
+                        local skin_texture = get_skin_texture(name)
+                        p:set_properties({ textures = { skin_texture } })
+                        minetest.log("action", "[plextoria_core] Applied skin for " .. name .. " (" .. skin_texture .. ")")
+                    else
+                        minetest.log("warning", "[plextoria_core] Could not apply skin for " .. name .. " - player not found")
+                    end
+                end)
             else
                 minetest.log("error", "[plextoria_core] Invalid response for " .. name .. ": " .. result.data)
             end
         elseif result.code == 404 then
             minetest.log("warning", "[plextoria_core] No account found for " .. name)
         else
-            minetest.log("error", "[plextoria_core] Identity fetch failed for " .. name .. " (code " .. result.code .. "): " .. result.data)
+            minetest.log("error", "[plextoria_core] Identity fetch failed for " .. name .. " (code " .. tostring(result.code) .. "): " .. result.data)
         end
     end)
 end)
@@ -148,9 +172,9 @@ minetest.register_on_leaveplayer(function(player)
         }, function(result)
             if result.succeeded and result.code == 200 then
                 local data = minetest.parse_json(result.data)
-                minetest.log("action", "[plextoria_core] Session closed for " .. name .. " (" .. (data.playtimeSeconds or 0) .. "s)")
+                minetest.log("action", "[plextoria_core] Session closed for " .. name .. " (" .. tostring(data.playtimeSeconds or 0) .. "s)")
             else
-                minetest.log("error", "[plextoria_core] Leave failed for " .. name .. " (code " .. result.code .. ")")
+                minetest.log("error", "[plextoria_core] Leave failed for " .. name .. " (code " .. tostring(result.code) .. ")")
             end
         end)
     end
@@ -159,7 +183,6 @@ minetest.register_on_leaveplayer(function(player)
     minetest.log("action", "[plextoria_core] Player left: " .. name)
 end)
 
--- Heartbeat: update lastHeartbeat for all online players every 60 seconds
 local heartbeat_tick = 0
 minetest.register_globalstep(function(dtime)
     heartbeat_tick = heartbeat_tick + dtime
@@ -178,11 +201,10 @@ minetest.register_globalstep(function(dtime)
                     },
                 }, function(result)
                     if not (result.succeeded and result.code == 200) then
-                        minetest.log("warning", "[plextoria_core] Heartbeat failed for " .. name .. " (code " .. result.code .. ")")
+                        minetest.log("warning", "[plextoria_core] Heartbeat failed for " .. name .. " (code " .. tostring(result.code) .. ")")
                     end
                 end)
             end
         end
     end
 end)
-
