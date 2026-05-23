@@ -7,12 +7,26 @@ end
 
 minetest.log("action", "[plextoria_core] Loaded successfully, HTTP API available")
 
-local player_sessions = {}
+-- ============================================================
+-- Constants
+-- ============================================================
 
-local GAME_ID = minetest.get_worldpath():match("([^/]+)$")
+local API_SECRET  = "plex_int_KJ8mNqR2vX4wZpT6yHsA9bLcDgEuFj3k"
+local API_HEADERS = {
+    "Content-Type: application/json",
+    "x-plextoria-secret: " .. API_SECRET,
+}
 
--- ALL_PRIVS is built dynamically at runtime so it covers every registered privilege
--- including those from mods, without needing a hardcoded list
+local GAME_ID       = minetest.get_worldpath():match("([^/]+)$")
+local WORLD_CREATOR = minetest.settings:get("world_creator")
+
+local MOD_PATH      = minetest.get_modpath("plextoria_core")
+local TEXTURES_PATH = MOD_PATH .. "/textures/"
+
+-- ============================================================
+-- Privilege sets
+-- ============================================================
+
 local function get_all_privs()
     local privs = {}
     for priv, _ in pairs(minetest.registered_privileges) do
@@ -34,8 +48,52 @@ local GUEST_PRIVS = {
     interact = true,
 }
 
-local MOD_PATH = minetest.get_modpath("plextoria_core")
-local TEXTURES_PATH = MOD_PATH .. "/textures/"
+local CREATOR_EXTRA_PRIVS = {
+    fly = true, fast = true, teleport = true, settime = true,
+}
+
+-- ============================================================
+-- Badge priority order (highest first)
+-- Colors are now sourced from the API response, not hardcoded.
+-- This list is used only for priority resolution.
+-- ============================================================
+
+local BADGE_PRIORITY = {
+    "administrator",
+    "super-moderator",
+    "moderator",
+    "trainee",
+    "tester",
+    "designer",
+    "outrageous-builders-club",
+    "turbo-builders-club",
+    "builders-club",
+}
+
+local BADGE_LABELS = {
+    ["administrator"]            = "[ADMIN]",
+    ["super-moderator"]          = "[S.MOD]",
+    ["moderator"]                = "[MOD]",
+    ["trainee"]                  = "[TRAINEE]",
+    ["tester"]                   = "[TESTER]",
+    ["designer"]                 = "[DESIGNER]",
+    ["outrageous-builders-club"] = "[OBC]",
+    ["turbo-builders-club"]      = "[TBC]",
+    ["builders-club"]            = "[BC]",
+}
+
+-- ============================================================
+-- State
+-- ============================================================
+
+local player_sessions = {}
+local chat_hud_ids    = {}
+local recent_messages = {}
+local MAX_CHAT_LINES  = 6
+
+-- ============================================================
+-- Helpers
+-- ============================================================
 
 local function get_skin_texture(username)
     local skin_file = TEXTURES_PATH .. "player_" .. username .. ".png"
@@ -46,26 +104,151 @@ local function get_skin_texture(username)
     return "plextoria_default_skin.png"
 end
 
-local function get_privs_for_badges(badges)
-    local badge_set = {}
-    for _, slug in ipairs(badges) do
-        badge_set[slug] = true
+-- badges is now an array of {slug, color} tables.
+-- Returns a set keyed by slug for easy lookup, and a color map.
+local function parse_badges(badges)
+    local slug_set   = {}
+    local color_map  = {}
+    for _, b in ipairs(badges) do
+        slug_set[b.slug]  = true
+        color_map[b.slug] = b.color
     end
+    return slug_set, color_map
+end
 
-    if badge_set["administrator"] or badge_set["super-moderator"] then
+-- Convert a hex color string (#RRGGBB) to an integer.
+local function hex_to_number(hex)
+    hex = hex:gsub("#", "")
+    return tonumber(hex, 16) or 0xFFFFFF
+end
+
+-- Convert an integer color to r,g,b components.
+local function number_to_rgb(n)
+    return math.floor(n / 0x10000) % 0x100,
+           math.floor(n / 0x100)   % 0x100,
+           n % 0x100
+end
+
+local function get_privs_for_badges(badges)
+    local slug_set, _ = parse_badges(badges)
+    if slug_set["administrator"] or slug_set["super-moderator"] then
         return get_all_privs()
-    elseif badge_set["moderator"] then
+    elseif slug_set["moderator"] then
         return MOD_PRIVS
-    elseif badge_set["trainee"] then
+    elseif slug_set["trainee"] then
         return JUNIOR_MOD_PRIVS
     end
-
     return nil
 end
+
+-- Returns the highest-priority badge's label and color number,
+-- using the color from the API response.
+local function get_top_badge(badges)
+    if not badges or #badges == 0 then return nil, nil end
+    local slug_set, color_map = parse_badges(badges)
+    for _, slug in ipairs(BADGE_PRIORITY) do
+        if slug_set[slug] then
+            local label  = BADGE_LABELS[slug]
+            local number = hex_to_number(color_map[slug] or "#FFFFFF")
+            return label, number
+        end
+    end
+    return nil, nil
+end
+
+-- Returns colorized label string for native chat (uses escape codes).
+local function get_badge_label(badges)
+    if not badges or #badges == 0 then return nil end
+    local slug_set, color_map = parse_badges(badges)
+    for _, slug in ipairs(BADGE_PRIORITY) do
+        if slug_set[slug] then
+            local label = BADGE_LABELS[slug]
+            return minetest.colorize(color_map[slug] or "#FFFFFF", label)
+        end
+    end
+    return nil
+end
+
+-- ============================================================
+-- HUD chat overlay
+-- ============================================================
+
+local function add_chat_hud(player)
+    local name = player:get_player_name()
+    chat_hud_ids[name] = {}
+    player:hud_set_flags({ chat = false, tablist = false })
+    for i = 1, MAX_CHAT_LINES do
+        local id = player:hud_add({
+            hud_elem_type = "text",
+            position      = { x = 0, y = 1 },
+            offset        = { x = 8, y = -60 - (i - 1) * 22 },
+            text          = "",
+            number        = 0xFFFFFF,
+            size          = { x = 1.3 },
+            alignment     = { x = 1, y = 0 },
+            z_index       = 100,
+        })
+        chat_hud_ids[name][i] = id
+    end
+end
+
+local function remove_chat_hud(player)
+    local name = player:get_player_name()
+    if not chat_hud_ids[name] then return end
+    for _, id in ipairs(chat_hud_ids[name]) do
+        player:hud_remove(id)
+    end
+    chat_hud_ids[name] = nil
+end
+
+local function update_chat_hud(player)
+    local name = player:get_player_name()
+    if not chat_hud_ids[name] then return end
+    local count = #recent_messages
+    for i = 1, MAX_CHAT_LINES do
+        local msg_idx = count - (i - 1)
+        if msg_idx >= 1 then
+            local msg = recent_messages[msg_idx]
+            player:hud_change(chat_hud_ids[name][i], "text",   msg.text)
+            player:hud_change(chat_hud_ids[name][i], "number", msg.color)
+        else
+            player:hud_change(chat_hud_ids[name][i], "text",   "")
+            player:hud_change(chat_hud_ids[name][i], "number", 0xFFFFFF)
+        end
+    end
+end
+
+local function update_all_chat_huds()
+    for _, player in ipairs(minetest.get_connected_players()) do
+        update_chat_hud(player)
+    end
+end
+
+local function push_chat_message(text, color)
+    table.insert(recent_messages, { text = text, color = color or 0xFFFFFF })
+    if #recent_messages > MAX_CHAT_LINES then
+        table.remove(recent_messages, 1)
+    end
+    update_all_chat_huds()
+end
+
+-- ============================================================
+-- Player join
+-- ============================================================
 
 minetest.register_on_joinplayer(function(player)
     local name = player:get_player_name()
     minetest.log("action", "[plextoria_core] Player joined: " .. name)
+    player:hud_set_flags({ chat = false, tablist = false })
+
+    minetest.after(0.3, function()
+        local p = minetest.get_player_by_name(name)
+        if p then
+            add_chat_hud(p)
+            update_chat_hud(p)
+        end
+    end)
+    push_chat_message("*** " .. name .. " joined the game", 0xAAFFAA)
 
     -- Guest flow
     if name:sub(1, 6) == "Guest_" then
@@ -76,26 +259,28 @@ minetest.register_on_joinplayer(function(player)
             local p = minetest.get_player_by_name(name)
             if p then
                 p:set_properties({ textures = { "plextoria_default_skin.png" } })
+                p:set_nametag_attributes({
+                    text    = name,
+                    color   = { r = 180, g = 180, b = 180, a = 255 },
+                    bgcolor = { r = 0,   g = 0,   b = 0,   a = 0   },
+                })
                 minetest.log("action", "[plextoria_core] Applied default skin to guest " .. name)
             end
         end)
 
         http.fetch({
-            url = "https://plextoria.com/api/internal/player/join",
-            timeout = 5,
-            method = "POST",
-            data = minetest.write_json({ username = name, gameId = GAME_ID }),
-            extra_headers = {
-                "Content-Type: application/json",
-                "x-plextoria-secret: plex_int_KJ8mNqR2vX4wZpT6yHsA9bLcDgEuFj3k"
-            },
+            url           = "https://plextoria.com/api/internal/player/join",
+            timeout       = 5,
+            method        = "POST",
+            data          = minetest.write_json({ username = name, gameId = GAME_ID }),
+            extra_headers = API_HEADERS,
         }, function(result)
             if result.succeeded and result.code == 200 then
                 local data = minetest.parse_json(result.data)
                 if data and data.sessionId then
                     player_sessions[name] = {
                         sessionId = data.sessionId,
-                        isGuest = true,
+                        isGuest   = true,
                     }
                     minetest.log("action", "[plextoria_core] Guest session created: " .. data.sessionId)
                 end
@@ -108,25 +293,22 @@ minetest.register_on_joinplayer(function(player)
 
     -- Registered user flow
     http.fetch({
-        url = "https://plextoria.com/api/internal/player/join",
-        timeout = 5,
-        method = "POST",
-        data = minetest.write_json({ username = name, gameId = GAME_ID }),
-        extra_headers = {
-            "Content-Type: application/json",
-            "x-plextoria-secret: plex_int_KJ8mNqR2vX4wZpT6yHsA9bLcDgEuFj3k"
-        },
+        url           = "https://plextoria.com/api/internal/player/join",
+        timeout       = 5,
+        method        = "POST",
+        data          = minetest.write_json({ username = name, gameId = GAME_ID }),
+        extra_headers = API_HEADERS,
     }, function(result)
         if result.succeeded and result.code == 200 then
             local data = minetest.parse_json(result.data)
             if data and data.id then
                 player_sessions[name] = {
-                    id = data.id,
-                    username = data.username,
+                    id              = data.id,
+                    username        = data.username,
                     plexstarBalance = data.plexstarBalance,
-                    sessionId = data.sessionId,
-                    badges = data.badges or {},
-                    isGuest = false,
+                    sessionId       = data.sessionId,
+                    badges          = data.badges or {},
+                    isGuest         = false,
                 }
                 local sid = data.sessionId or "none"
                 minetest.log("action", "[plextoria_core] Identified " .. name .. " as user " .. data.id .. " (session " .. sid .. ")")
@@ -136,16 +318,19 @@ minetest.register_on_joinplayer(function(player)
                     minetest.set_player_privs(name, privs)
                     minetest.log("action", "[plextoria_core] Granted staff privs to " .. name)
                 else
-                    -- Enforce default_privs from world config on every join so that
-                    -- changes made via the creator dashboard take effect for all players,
-                    -- not just new ones whose auth.sqlite entry doesn't exist yet.
                     local default_privs_str = minetest.settings:get("default_privs") or "interact, shout"
-                    local enforced_privs = {}
+                    local enforced_privs    = {}
                     for priv in default_privs_str:gmatch("[^,]+") do
                         priv = priv:match("^%s*(.-)%s*$")
                         if priv ~= "" then
                             enforced_privs[priv] = true
                         end
+                    end
+                    if WORLD_CREATOR and name:lower() == WORLD_CREATOR:lower() then
+                        for priv, _ in pairs(CREATOR_EXTRA_PRIVS) do
+                            enforced_privs[priv] = true
+                        end
+                        minetest.log("action", "[plextoria_core] Granted creator privs to " .. name)
                     end
                     minetest.set_player_privs(name, enforced_privs)
                     minetest.log("action", "[plextoria_core] Enforced default_privs for " .. name .. " (" .. default_privs_str .. ")")
@@ -156,7 +341,25 @@ minetest.register_on_joinplayer(function(player)
                     if p then
                         local skin_texture = get_skin_texture(name)
                         p:set_properties({ textures = { skin_texture } })
-                        minetest.log("action", "[plextoria_core] Applied skin for " .. name .. " (" .. skin_texture .. ")")
+
+                        local label, badge_number = get_top_badge(data.badges or {})
+                        local nametag_txt = label and (label .. "\n" .. name) or name
+                        if label and badge_number then
+                            local r, g, b = number_to_rgb(badge_number)
+                            p:set_nametag_attributes({
+                                text    = nametag_txt,
+                                color   = { r = r, g = g, b = b, a = 255 },
+                                bgcolor = { r = 0, g = 0, b = 0, a = 0   },
+                            })
+                        else
+                            p:set_nametag_attributes({
+                                text    = nametag_txt,
+                                color   = { r = 255, g = 255, b = 255, a = 255 },
+                                bgcolor = { r = 0,   g = 0,   b = 0,   a = 0   },
+                            })
+                        end
+
+                        minetest.log("action", "[plextoria_core] Applied skin + nametag for " .. name .. " (" .. skin_texture .. ")")
                     else
                         minetest.log("warning", "[plextoria_core] Could not apply skin for " .. name .. " - player not found")
                     end
@@ -172,20 +375,24 @@ minetest.register_on_joinplayer(function(player)
     end)
 end)
 
+-- ============================================================
+-- Player leave
+-- ============================================================
+
 minetest.register_on_leaveplayer(function(player)
-    local name = player:get_player_name()
+    local name    = player:get_player_name()
     local session = player_sessions[name]
+
+    remove_chat_hud(player)
+    push_chat_message("*** " .. name .. " left the game", 0xFFAAAA)
 
     if session and session.sessionId then
         http.fetch({
-            url = "https://plextoria.com/api/internal/player/leave",
-            timeout = 5,
-            method = "POST",
-            data = minetest.write_json({ sessionId = session.sessionId }),
-            extra_headers = {
-                "Content-Type: application/json",
-                "x-plextoria-secret: plex_int_KJ8mNqR2vX4wZpT6yHsA9bLcDgEuFj3k"
-            },
+            url           = "https://plextoria.com/api/internal/player/leave",
+            timeout       = 5,
+            method        = "POST",
+            data          = minetest.write_json({ sessionId = session.sessionId }),
+            extra_headers = API_HEADERS,
         }, function(result)
             if result.succeeded and result.code == 200 then
                 local data = minetest.parse_json(result.data)
@@ -200,6 +407,48 @@ minetest.register_on_leaveplayer(function(player)
     minetest.log("action", "[plextoria_core] Player left: " .. name)
 end)
 
+-- ============================================================
+-- Chat formatting
+-- ============================================================
+
+minetest.register_on_chat_message(function(name, message)
+    if message:sub(1, 1) == "/" then return false end
+
+    local session  = player_sessions[name]
+    local badges   = session and session.badges or {}
+    local label    = get_badge_label(badges)
+
+    local name_part = label
+        and (label .. " " .. minetest.colorize("#FFFFFF", name))
+        or  minetest.colorize("#FFFFFF", name)
+    local formatted = minetest.colorize("#AAAAAA", "<") ..
+                      name_part ..
+                      minetest.colorize("#AAAAAA", "> ") ..
+                      minetest.colorize("#EEEEEE", message)
+
+    local plain_label, badge_number = get_top_badge(badges)
+    local plain = plain_label
+        and (plain_label .. " " .. name .. ": " .. message)
+        or  (name .. ": " .. message)
+
+    minetest.chat_send_all(formatted)
+    push_chat_message(plain, badge_number or 0xEEEEEE)
+    return true
+end)
+
+-- ============================================================
+-- Death messages
+-- ============================================================
+
+minetest.register_on_dieplayer(function(player)
+    local name = player:get_player_name()
+    push_chat_message("* " .. name .. " died.", 0xFF6666)
+end)
+
+-- ============================================================
+-- Heartbeat globalstep
+-- ============================================================
+
 local heartbeat_tick = 0
 minetest.register_globalstep(function(dtime)
     heartbeat_tick = heartbeat_tick + dtime
@@ -208,14 +457,11 @@ minetest.register_globalstep(function(dtime)
         for name, session in pairs(player_sessions) do
             if session.sessionId then
                 http.fetch({
-                    url = "https://plextoria.com/api/internal/player/heartbeat",
-                    timeout = 5,
-                    method = "POST",
-                    data = minetest.write_json({ sessionId = session.sessionId }),
-                    extra_headers = {
-                        "Content-Type: application/json",
-                        "x-plextoria-secret: plex_int_KJ8mNqR2vX4wZpT6yHsA9bLcDgEuFj3k"
-                    },
+                    url           = "https://plextoria.com/api/internal/player/heartbeat",
+                    timeout       = 5,
+                    method        = "POST",
+                    data          = minetest.write_json({ sessionId = session.sessionId }),
+                    extra_headers = API_HEADERS,
                 }, function(result)
                     if not (result.succeeded and result.code == 200) then
                         minetest.log("warning", "[plextoria_core] Heartbeat failed for " .. name .. " (code " .. tostring(result.code) .. ")")
