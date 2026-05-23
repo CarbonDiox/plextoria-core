@@ -135,6 +135,20 @@ minetest.register_on_joinplayer(function(player)
                 if privs then
                     minetest.set_player_privs(name, privs)
                     minetest.log("action", "[plextoria_core] Granted staff privs to " .. name)
+                else
+                    -- Enforce default_privs from world config on every join so that
+                    -- changes made via the creator dashboard take effect for all players,
+                    -- not just new ones whose auth.sqlite entry doesn't exist yet.
+                    local default_privs_str = minetest.settings:get("default_privs") or "interact, shout"
+                    local enforced_privs = {}
+                    for priv in default_privs_str:gmatch("[^,]+") do
+                        priv = priv:match("^%s*(.-)%s*$")
+                        if priv ~= "" then
+                            enforced_privs[priv] = true
+                        end
+                    end
+                    minetest.set_player_privs(name, enforced_privs)
+                    minetest.log("action", "[plextoria_core] Enforced default_privs for " .. name .. " (" .. default_privs_str .. ")")
                 end
 
                 minetest.after(0.5, function()
