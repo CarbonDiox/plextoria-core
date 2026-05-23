@@ -47,9 +47,7 @@ local JUNIOR_MOD_PRIVS = {
     kick = true, teleport = true, bring = true, fly = true, fast = true,
 }
 
-local GUEST_PRIVS = {
-    interact = true,
-}
+local GUEST_PRIVS = {}
 
 local CREATOR_EXTRA_PRIVS = {
     fly = true, fast = true, teleport = true, settime = true,
@@ -416,6 +414,10 @@ end)
 
 minetest.register_on_chat_message(function(name, message)
     if message:sub(1, 1) == "/" then return false end
+    if name:sub(1, 6) == "Guest_" then
+        minetest.chat_send_player(name, minetest.colorize("#FFAA00", "You must be logged in to chat. Visit plextoria.com to create an account!"))
+        return true
+    end
 
     local session  = player_sessions[name]
     local badges   = session and session.badges or {}
