@@ -11,7 +11,7 @@ minetest.log("action", "[plextoria_core] Loaded successfully, HTTP API available
 -- Constants
 -- ============================================================
 
-local CORE_VERSION = "1.1.0"
+local CORE_VERSION = "1.2.0"
 minetest.settings:set("motd", "Welcome to Plextoria! Running core v" .. CORE_VERSION)
 
 local API_SECRET  = "plex_int_KJ8mNqR2vX4wZpT6yHsA9bLcDgEuFj3k"
@@ -25,6 +25,10 @@ local WORLD_CREATOR = minetest.settings:get("world_creator")
 
 local MOD_PATH      = minetest.get_modpath("plextoria_core")
 local TEXTURES_PATH = MOD_PATH .. "/textures/"
+
+-- World settings
+local ENABLE_SPRINT = minetest.settings:get("enable_sprint") ~= "false"
+local SPRINT_SPEED  = 1.6
 
 -- ============================================================
 -- Privilege sets
@@ -87,10 +91,11 @@ local BADGE_LABELS = {
 -- State
 -- ============================================================
 
-local player_sessions = {}
-local chat_hud_ids    = {}
-local recent_messages = {}
-local MAX_CHAT_LINES  = 6
+local player_sessions  = {}
+local chat_hud_ids     = {}
+local recent_messages  = {}
+local player_sprinting = {}
+local MAX_CHAT_LINES   = 6
 
 -- ============================================================
 -- Helpers
@@ -241,6 +246,7 @@ minetest.register_on_joinplayer(function(player)
     local name = player:get_player_name()
     minetest.log("action", "[plextoria_core] Player joined: " .. name)
     player:hud_set_flags({ chat = false, tablist = false })
+    player_sprinting[name] = false
 
     minetest.after(0.3, function()
         local p = minetest.get_player_by_name(name)
@@ -392,6 +398,8 @@ minetest.register_on_leaveplayer(function(player)
     remove_chat_hud(player)
     push_chat_message("*** " .. name .. " left the game", 0xFFAAAA)
 
+    player_sprinting[name] = nil
+
     if session and session.sessionId then
         http.fetch({
             url           = "https://plextoria.com/api/internal/player/leave",
@@ -453,6 +461,31 @@ end)
 minetest.register_on_dieplayer(function(player)
     local name = player:get_player_name()
     push_chat_message("* " .. name .. " died.", 0xFF6666)
+end)
+
+-- ============================================================
+-- Sprinting
+-- ============================================================
+
+minetest.register_globalstep(function()
+    if not ENABLE_SPRINT then return end
+    for _, player in ipairs(minetest.get_connected_players()) do
+        local name = player:get_player_name()
+        local privs = minetest.get_player_privs(name)
+        -- Players with fast priv already have enhanced movement; skip them.
+        if not privs.fast then
+            local ctrl = player:get_player_control()
+            local moving = ctrl.up or ctrl.down or ctrl.left or ctrl.right
+            local wants_sprint = ctrl.aux1 and moving
+            if wants_sprint and not player_sprinting[name] then
+                player:set_physics_override({ speed = SPRINT_SPEED })
+                player_sprinting[name] = true
+            elseif not wants_sprint and player_sprinting[name] then
+                player:set_physics_override({ speed = 1.0 })
+                player_sprinting[name] = false
+            end
+        end
+    end
 end)
 
 -- ============================================================
