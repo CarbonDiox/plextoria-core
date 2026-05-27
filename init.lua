@@ -472,8 +472,8 @@ minetest.register_globalstep(function()
     for _, player in ipairs(minetest.get_connected_players()) do
         local name = player:get_player_name()
         local privs = minetest.get_player_privs(name)
-        -- Players with fast priv already have enhanced movement; skip them.
-        if not privs.fast then
+        -- Sprint requires fast priv. Creators control sprinting by granting/revoking fast.
+        if privs.fast then
             local ctrl = player:get_player_control()
             local moving = ctrl.up or ctrl.down or ctrl.left or ctrl.right
             local wants_sprint = ctrl.aux1 and moving
