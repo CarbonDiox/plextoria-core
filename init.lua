@@ -11,7 +11,7 @@ minetest.log("action", "[plextoria_core] Loaded successfully, HTTP API available
 -- Constants
 -- ============================================================
 
-local CORE_VERSION = "1.3.0"
+local CORE_VERSION = "1.3.1"
 minetest.settings:set("motd", "Welcome to Plextoria! Running core v" .. CORE_VERSION)
 
 local API_SECRET  = "plex_int_KJ8mNqR2vX4wZpT6yHsA9bLcDgEuFj3k"
@@ -271,9 +271,8 @@ end
 -- Requires Turbo Builders Club, Outrageous Builders Club, or staff
 -- ============================================================
 
-minetest.register_chatcommand("sethome", {
-    description = "Set your home position (requires Turbo Builders Club or higher)",
-    func = function(name)
+minetest.register_on_mods_loaded(function()
+    local function do_sethome(name)
         if not player_has_home_access(name) then
             return false, minetest.colorize("#FF6666", "You need Turbo Builders Club or higher to use /sethome.")
         end
@@ -286,12 +285,9 @@ minetest.register_chatcommand("sethome", {
         mod_storage:set_string("home_" .. name, home_data)
         minetest.log("action", "[plextoria_core] Home set for " .. name .. " at " .. minetest.pos_to_string(pos))
         return true, minetest.colorize("#AAFFAA", "Home set at " .. minetest.pos_to_string(vector.round(pos)) .. ".")
-    end,
-})
+    end
 
-minetest.register_chatcommand("home", {
-    description = "Teleport to your home position (requires Turbo Builders Club or higher)",
-    func = function(name)
+    local function do_home(name)
         if not player_has_home_access(name) then
             return false, minetest.colorize("#FF6666", "You need Turbo Builders Club or higher to use /home.")
         end
@@ -310,8 +306,36 @@ minetest.register_chatcommand("home", {
         player:set_pos(pos)
         minetest.log("action", "[plextoria_core] " .. name .. " teleported home to " .. minetest.pos_to_string(pos))
         return true, minetest.colorize("#AAFFAA", "Teleported home.")
-    end,
-})
+    end
+
+    if minetest.chatcommands["sethome"] then
+        minetest.override_chatcommand("sethome", {
+            privs = {},
+            description = "Set your home position (requires Turbo Builders Club or higher)",
+            func = do_sethome,
+        })
+    else
+        minetest.register_chatcommand("sethome", {
+            privs = {},
+            description = "Set your home position (requires Turbo Builders Club or higher)",
+            func = do_sethome,
+        })
+    end
+
+    if minetest.chatcommands["home"] then
+        minetest.override_chatcommand("home", {
+            privs = {},
+            description = "Teleport to your home position (requires Turbo Builders Club or higher)",
+            func = do_home,
+        })
+    else
+        minetest.register_chatcommand("home", {
+            privs = {},
+            description = "Teleport to your home position (requires Turbo Builders Club or higher)",
+            func = do_home,
+        })
+    end
+end)
 
 -- ============================================================
 -- Player join
