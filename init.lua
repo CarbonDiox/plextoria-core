@@ -11,7 +11,7 @@ minetest.log("action", "[plextoria_core] Loaded successfully, HTTP API available
 -- Constants
 -- ============================================================
 
-local CORE_VERSION = "1.2.0"
+local CORE_VERSION = "1.3.0"
 minetest.settings:set("motd", "Welcome to Plextoria! Running core v" .. CORE_VERSION)
 
 local API_SECRET  = "plex_int_KJ8mNqR2vX4wZpT6yHsA9bLcDgEuFj3k"
@@ -29,6 +29,12 @@ local TEXTURES_PATH = MOD_PATH .. "/textures/"
 -- World settings
 local ENABLE_SPRINT = minetest.settings:get("enable_sprint") ~= "false"
 local SPRINT_SPEED  = 1.6
+
+-- ============================================================
+-- Mod storage (persists data per world)
+-- ============================================================
+
+local mod_storage = minetest.get_mod_storage()
 
 -- ============================================================
 -- Privilege sets
@@ -55,6 +61,16 @@ local GUEST_PRIVS = {}
 
 local CREATOR_EXTRA_PRIVS = {
     fly = true, fast = true, teleport = true, settime = true,
+}
+
+-- Badges that grant access to /sethome and /home
+local HOME_ELIGIBLE_BADGES = {
+    ["turbo-builders-club"]      = true,
+    ["outrageous-builders-club"] = true,
+    ["administrator"]            = true,
+    ["super-moderator"]          = true,
+    ["moderator"]                = true,
+    ["trainee"]                  = true,
 }
 
 -- ============================================================
@@ -175,6 +191,18 @@ local function get_badge_label(badges)
     return nil
 end
 
+-- Returns true if the player's badges grant home command access.
+local function player_has_home_access(name)
+    local session = player_sessions[name]
+    if not session or session.isGuest then return false end
+    local badges = session.badges or {}
+    local slug_set, _ = parse_badges(badges)
+    for slug, _ in pairs(HOME_ELIGIBLE_BADGES) do
+        if slug_set[slug] then return true end
+    end
+    return false
+end
+
 -- ============================================================
 -- HUD chat overlay
 -- ============================================================
@@ -237,6 +265,53 @@ local function push_chat_message(text, color)
     end
     update_all_chat_huds()
 end
+
+-- ============================================================
+-- Home commands (/sethome, /home)
+-- Requires Turbo Builders Club, Outrageous Builders Club, or staff
+-- ============================================================
+
+minetest.register_chatcommand("sethome", {
+    description = "Set your home position (requires Turbo Builders Club or higher)",
+    func = function(name)
+        if not player_has_home_access(name) then
+            return false, minetest.colorize("#FF6666", "You need Turbo Builders Club or higher to use /sethome.")
+        end
+        local player = minetest.get_player_by_name(name)
+        if not player then
+            return false, "Player not found."
+        end
+        local pos = player:get_pos()
+        local home_data = minetest.write_json({ x = pos.x, y = pos.y, z = pos.z })
+        mod_storage:set_string("home_" .. name, home_data)
+        minetest.log("action", "[plextoria_core] Home set for " .. name .. " at " .. minetest.pos_to_string(pos))
+        return true, minetest.colorize("#AAFFAA", "Home set at " .. minetest.pos_to_string(vector.round(pos)) .. ".")
+    end,
+})
+
+minetest.register_chatcommand("home", {
+    description = "Teleport to your home position (requires Turbo Builders Club or higher)",
+    func = function(name)
+        if not player_has_home_access(name) then
+            return false, minetest.colorize("#FF6666", "You need Turbo Builders Club or higher to use /home.")
+        end
+        local player = minetest.get_player_by_name(name)
+        if not player then
+            return false, "Player not found."
+        end
+        local home_str = mod_storage:get_string("home_" .. name)
+        if not home_str or home_str == "" then
+            return false, minetest.colorize("#FFAA66", "No home set. Use /sethome first.")
+        end
+        local pos = minetest.parse_json(home_str)
+        if not pos then
+            return false, minetest.colorize("#FF6666", "Home data corrupted. Please /sethome again.")
+        end
+        player:set_pos(pos)
+        minetest.log("action", "[plextoria_core] " .. name .. " teleported home to " .. minetest.pos_to_string(pos))
+        return true, minetest.colorize("#AAFFAA", "Teleported home.")
+    end,
+})
 
 -- ============================================================
 -- Player join
