@@ -11,7 +11,7 @@ minetest.log("action", "[plextoria_core] Loaded successfully, HTTP API available
 -- Constants
 -- ============================================================
 
-local CORE_VERSION = "1.3.1"
+local CORE_VERSION = "1.3.5"
 minetest.settings:set("motd", "Welcome to Plextoria! Running core v" .. CORE_VERSION)
 
 local API_SECRET  = "plex_int_KJ8mNqR2vX4wZpT6yHsA9bLcDgEuFj3k"
@@ -338,6 +338,43 @@ minetest.register_on_mods_loaded(function()
 end)
 
 -- ============================================================
+-- Nametag helpers
+-- ============================================================
+
+local chat_bubble_timers = {}
+
+local function apply_base_nametag(name)
+    local p = minetest.get_player_by_name(name)
+    if not p then return end
+    if name:sub(1, 6) == "Guest_" then
+        p:set_nametag_attributes({
+            text    = name,
+            color   = { r = 180, g = 180, b = 180, a = 255 },
+            bgcolor = { r = 0,   g = 0,   b = 0,   a = 0   },
+        })
+        return
+    end
+    local session = player_sessions[name]
+    local badges  = session and session.badges or {}
+    local label, badge_number = get_top_badge(badges)
+    local nametag_txt = label and (label .. "\n" .. name) or name
+    if label and badge_number then
+        local r, g, b = number_to_rgb(badge_number)
+        p:set_nametag_attributes({
+            text    = nametag_txt,
+            color   = { r = r, g = g, b = b, a = 255 },
+            bgcolor = { r = 0,  g = 0, b = 0, a = 0   },
+        })
+    else
+        p:set_nametag_attributes({
+            text    = nametag_txt,
+            color   = { r = 255, g = 255, b = 255, a = 255 },
+            bgcolor = { r = 0,   g = 0,   b = 0,   a = 0   },
+        })
+    end
+end
+
+-- ============================================================
 -- Player join
 -- ============================================================
 
@@ -453,22 +490,7 @@ minetest.register_on_joinplayer(function(player)
                         local skin_texture = get_skin_texture(name)
                         p:set_properties({ textures = { skin_texture } })
 
-                        local label, badge_number = get_top_badge(data.badges or {})
-                        local nametag_txt = label and (label .. "\n" .. name) or name
-                        if label and badge_number then
-                            local r, g, b = number_to_rgb(badge_number)
-                            p:set_nametag_attributes({
-                                text    = nametag_txt,
-                                color   = { r = r, g = g, b = b, a = 255 },
-                                bgcolor = { r = 0, g = 0, b = 0, a = 0   },
-                            })
-                        else
-                            p:set_nametag_attributes({
-                                text    = nametag_txt,
-                                color   = { r = 255, g = 255, b = 255, a = 255 },
-                                bgcolor = { r = 0,   g = 0,   b = 0,   a = 0   },
-                            })
-                        end
+                        apply_base_nametag(name)
 
                         minetest.log("action", "[plextoria_core] Applied skin + nametag for " .. name .. " (" .. skin_texture .. ")")
                     else
@@ -550,6 +572,36 @@ minetest.register_on_chat_message(function(name, message)
 
     minetest.chat_send_all(formatted)
     push_chat_message(plain, badge_number or 0xEEEEEE)
+
+    -- Chat bubble above head
+    local bp = minetest.get_player_by_name(name)
+    if bp then
+        local bubble_msg = message
+        if #bubble_msg > 100 then bubble_msg = bubble_msg:sub(1, 97) .. "..." end
+        local blabel, bbadge_number = get_top_badge(badges)
+        local bubble_txt
+        if blabel and bbadge_number then
+            local r, g, b = number_to_rgb(bbadge_number)
+            local badge_hex = string.format("#%02X%02X%02X", r, g, b)
+            bubble_txt = bubble_msg .. "\n" .. minetest.colorize(badge_hex, blabel .. "\n" .. name)
+        else
+            bubble_txt = bubble_msg .. "\n" .. name
+        end
+        bp:set_nametag_attributes({
+            text    = bubble_txt,
+            color   = { r = 255, g = 255, b = 255, a = 255 },
+            bgcolor = { r = 0,   g = 0,   b = 0,   a = 0   },
+        })
+        local token = (chat_bubble_timers[name] or 0) + 1
+        chat_bubble_timers[name] = token
+        minetest.after(10, function()
+            if chat_bubble_timers[name] == token then
+                chat_bubble_timers[name] = nil
+                apply_base_nametag(name)
+            end
+        end)
+    end
+
     return true
 end)
 
