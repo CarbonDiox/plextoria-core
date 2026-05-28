@@ -11,7 +11,7 @@ minetest.log("action", "[plextoria_core] Loaded successfully, HTTP API available
 -- Constants
 -- ============================================================
 
-local CORE_VERSION = "1.3.5"
+local CORE_VERSION = "1.3.6"
 minetest.settings:set("motd", "Welcome to Plextoria! Running core v" .. CORE_VERSION)
 
 local API_SECRET  = "plex_int_KJ8mNqR2vX4wZpT6yHsA9bLcDgEuFj3k"
@@ -270,6 +270,18 @@ end
 -- Home commands (/sethome, /home)
 -- Requires Turbo Builders Club, Outrageous Builders Club, or staff
 -- ============================================================
+
+minetest.register_on_mods_loaded(function()
+    local creative_mode = minetest.settings:get("creative_mode") == "true"
+    if creative_mode then
+        for name, def in pairs(minetest.registered_nodes) do
+            if def.diggable ~= false then
+                minetest.override_item(name, { dig_immediate = 3 })
+            end
+        end
+        minetest.log("action", "[plextoria_core] Creative mode: all nodes set to instant dig")
+    end
+end)
 
 minetest.register_on_mods_loaded(function()
     local function do_sethome(name)
