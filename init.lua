@@ -421,8 +421,14 @@ end)
 
 minetest.register_on_respawnplayer(function(player)
     if not world_spawn_pos then return false end
-    player:set_pos(world_spawn_pos)
-    minetest.log("action", "[plextoria_core] " .. player:get_player_name() .. " respawned at spawn")
+    local name = player:get_player_name()
+    minetest.after(0, function()
+        local p = minetest.get_player_by_name(name)
+        if p then
+            p:set_pos(world_spawn_pos)
+            minetest.log("action", "[plextoria_core] " .. name .. " respawned at spawn")
+        end
+    end)
     return true
 end)
 
