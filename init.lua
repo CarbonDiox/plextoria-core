@@ -11,7 +11,7 @@ minetest.log("action", "[plextoria_core] Loaded successfully, HTTP API available
 -- Constants
 -- ============================================================
 
-local CORE_VERSION = "1.3.6"
+local CORE_VERSION = "1.4.2"
 minetest.settings:set("motd", "Welcome to Plextoria! Running core v" .. CORE_VERSION)
 
 local API_SECRET  = "plex_int_KJ8mNqR2vX4wZpT6yHsA9bLcDgEuFj3k"
@@ -27,14 +27,30 @@ local MOD_PATH      = minetest.get_modpath("plextoria_core")
 local TEXTURES_PATH = MOD_PATH .. "/textures/"
 
 -- World settings
-local ENABLE_SPRINT = minetest.settings:get("enable_sprint") ~= "false"
-local SPRINT_SPEED  = 1.6
+local ENABLE_SPRINT      = minetest.settings:get("enable_sprint") ~= "false"
+local SPRINT_SPEED       = 1.6
+local ENABLE_FALL_DAMAGE = minetest.settings:get("enable_fall_damage") ~= "false"
 
 -- ============================================================
 -- Mod storage (persists data per world)
 -- ============================================================
 
 local mod_storage = minetest.get_mod_storage()
+
+-- ============================================================
+-- Spawn point (loaded from mod_storage on startup)
+-- ============================================================
+
+local world_spawn_pos = nil
+local spawn_str = mod_storage:get_string("spawn_pos")
+if spawn_str and spawn_str ~= "" then
+    world_spawn_pos = minetest.parse_json(spawn_str)
+    if world_spawn_pos then
+        minetest.log("action", "[plextoria_core] Loaded spawn pos: " .. minetest.pos_to_string(world_spawn_pos))
+    else
+        minetest.log("warning", "[plextoria_core] spawn_pos in mod_storage was invalid JSON, ignoring")
+    end
+end
 
 -- ============================================================
 -- Privilege sets
@@ -51,10 +67,12 @@ end
 local MOD_PRIVS = {
     kick = true, ban = true, protection_bypass = true,
     teleport = true, bring = true, fly = true, noclip = true, fast = true,
+    setspawn = true,
 }
 
 local JUNIOR_MOD_PRIVS = {
     kick = true, teleport = true, bring = true, fly = true, fast = true,
+    setspawn = true,
 }
 
 local GUEST_PRIVS = {}
@@ -267,8 +285,19 @@ local function push_chat_message(text, color)
 end
 
 -- ============================================================
--- Home commands (/sethome, /home)
--- Requires Turbo Builders Club, Outrageous Builders Club, or staff
+-- Fall damage suppression
+-- ============================================================
+
+minetest.register_on_player_hpchange(function(player, hp_change, reason)
+    if ENABLE_FALL_DAMAGE then return hp_change end
+    if reason and reason.type == "fall" then
+        return 0
+    end
+    return hp_change
+end, true)
+
+-- ============================================================
+-- Home/spawn commands
 -- ============================================================
 
 minetest.register_on_mods_loaded(function()
@@ -347,6 +376,56 @@ minetest.register_on_mods_loaded(function()
             func = do_home,
         })
     end
+
+    minetest.register_privilege("setspawn", {
+        description = "Can set the world spawn point",
+        give_to_singleplayer = false,
+    })
+
+    minetest.register_chatcommand("setspawn", {
+        privs = { setspawn = true },
+        description = "Set the world spawn point to your current position",
+        func = function(name)
+            local player = minetest.get_player_by_name(name)
+            if not player then
+                return false, "Player not found."
+            end
+            local pos = vector.round(player:get_pos())
+            local pos_json = minetest.write_json({ x = pos.x, y = pos.y, z = pos.z })
+            mod_storage:set_string("spawn_pos", pos_json)
+            world_spawn_pos = pos
+            minetest.log("action", "[plextoria_core] Spawn set by " .. name .. " at " .. minetest.pos_to_string(pos))
+            return true, minetest.colorize("#AAFFAA", "World spawn set at " .. minetest.pos_to_string(pos) .. ".")
+        end,
+    })
+
+    minetest.register_chatcommand("spawn", {
+        privs = {},
+        description = "Teleport to the world spawn point",
+        func = function(name)
+            if not world_spawn_pos then
+                return false, minetest.colorize("#FFAA66", "No spawn point has been set for this world.")
+            end
+            local player = minetest.get_player_by_name(name)
+            if not player then
+                return false, "Player not found."
+            end
+            player:set_pos(world_spawn_pos)
+            minetest.log("action", "[plextoria_core] " .. name .. " teleported to spawn")
+            return true, minetest.colorize("#AAFFAA", "Teleported to spawn.")
+        end,
+    })
+end)
+
+-- ============================================================
+-- Respawn at spawn point
+-- ============================================================
+
+minetest.register_on_respawnplayer(function(player)
+    if not world_spawn_pos then return false end
+    player:set_pos(world_spawn_pos)
+    minetest.log("action", "[plextoria_core] " .. player:get_player_name() .. " respawned at spawn")
+    return true
 end)
 
 -- ============================================================
@@ -420,6 +499,10 @@ minetest.register_on_joinplayer(function(player)
                     bgcolor = { r = 0,   g = 0,   b = 0,   a = 0   },
                 })
                 minetest.log("action", "[plextoria_core] Applied default skin to guest " .. name)
+                if world_spawn_pos then
+                    p:set_pos(world_spawn_pos)
+                    minetest.log("action", "[plextoria_core] Teleported guest " .. name .. " to spawn")
+                end
             end
         end)
 
@@ -496,15 +579,17 @@ minetest.register_on_joinplayer(function(player)
                     minetest.log("action", "[plextoria_core] Enforced default_privs for " .. name .. " (" .. default_privs_str .. ")")
                 end
 
-                minetest.after(0.5, function()
+                minetest.after(0.6, function()
                     local p = minetest.get_player_by_name(name)
                     if p then
                         local skin_texture = get_skin_texture(name)
                         p:set_properties({ textures = { skin_texture } })
-
                         apply_base_nametag(name)
-
                         minetest.log("action", "[plextoria_core] Applied skin + nametag for " .. name .. " (" .. skin_texture .. ")")
+                        if world_spawn_pos then
+                            p:set_pos(world_spawn_pos)
+                            minetest.log("action", "[plextoria_core] Teleported " .. name .. " to spawn")
+                        end
                     else
                         minetest.log("warning", "[plextoria_core] Could not apply skin for " .. name .. " - player not found")
                     end
