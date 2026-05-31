@@ -11,7 +11,7 @@ minetest.log("action", "[plextoria_core] Loaded successfully, HTTP API available
 -- Constants
 -- ============================================================
 
-local CORE_VERSION = "1.4.3"
+local CORE_VERSION = "1.4.5"
 minetest.settings:set("motd", "Welcome to Plextoria! Running core v" .. CORE_VERSION)
 
 local API_SECRET  = "plex_int_KJ8mNqR2vX4wZpT6yHsA9bLcDgEuFj3k"
@@ -419,17 +419,16 @@ end)
 -- Respawn at spawn point
 -- ============================================================
 
-minetest.register_on_respawnplayer(function(player)
-    if not world_spawn_pos then return false end
+minetest.register_on_dieplayer(function(player)
+    if not world_spawn_pos then return end
     local name = player:get_player_name()
-    minetest.after(0, function()
+    minetest.after(2, function()
         local p = minetest.get_player_by_name(name)
         if p then
             p:set_pos(world_spawn_pos)
-            minetest.log("action", "[plextoria_core] " .. name .. " respawned at spawn")
+            minetest.log("action", "[plextoria_core] " .. name .. " teleported to spawn after death")
         end
     end)
-    return true
 end)
 
 -- ============================================================
