@@ -11,7 +11,7 @@ minetest.log("action", "[plextoria_core] Loaded successfully, HTTP API available
 -- Constants
 -- ============================================================
 
-local CORE_VERSION = "1.4.2"
+local CORE_VERSION = "1.4.3"
 minetest.settings:set("motd", "Welcome to Plextoria! Running core v" .. CORE_VERSION)
 
 local API_SECRET  = "plex_int_KJ8mNqR2vX4wZpT6yHsA9bLcDgEuFj3k"
@@ -289,11 +289,9 @@ end
 -- ============================================================
 
 minetest.register_on_player_hpchange(function(player, hp_change, reason)
-    if ENABLE_FALL_DAMAGE then return hp_change end
-    if reason and reason.type == "fall" then
+    if not ENABLE_FALL_DAMAGE and reason and reason.type == "fall" then
         return 0
     end
-    return hp_change
 end, true)
 
 -- ============================================================
