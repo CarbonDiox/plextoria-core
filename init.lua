@@ -11,7 +11,7 @@ minetest.log("action", "[plextoria_core] Loaded successfully, HTTP API available
 -- Constants
 -- ============================================================
 
-local CORE_VERSION = "1.4.6"
+local CORE_VERSION = "1.4.7"
 minetest.settings:set("motd", "Welcome to Plextoria! Running core v" .. CORE_VERSION)
 
 local API_SECRET  = "plex_int_KJ8mNqR2vX4wZpT6yHsA9bLcDgEuFj3k"
@@ -78,7 +78,7 @@ local JUNIOR_MOD_PRIVS = {
 local GUEST_PRIVS = {}
 
 local CREATOR_EXTRA_PRIVS = {
-    fly = true, fast = true, teleport = true, settime = true,
+    fly = true, fast = true, teleport = true, settime = true, setspawn = true,
 }
 
 -- Badges that grant access to /sethome and /home
