@@ -11,7 +11,7 @@ minetest.log("action", "[plextoria_core] Loaded successfully, HTTP API available
 -- Constants
 -- ============================================================
 
-local CORE_VERSION = "1.5.0"
+local CORE_VERSION = "1.5.1"
 minetest.settings:set("motd", "Welcome to Plextoria! Running core v" .. CORE_VERSION)
 
 local API_SECRET  = "plex_int_KJ8mNqR2vX4wZpT6yHsA9bLcDgEuFj3k"
@@ -571,6 +571,25 @@ minetest.register_on_mods_loaded(function()
             })
         end
     end
+
+    -- Give the WorldEdit selection wand. Basic tier (worldedit priv = creator + admin).
+    minetest.register_chatcommand("wand", {
+        description = "Get the WorldEdit selection wand (left-click = pos1, right-click = pos2)",
+        privs = { worldedit = true },
+        func = function(name)
+            local player = minetest.get_player_by_name(name)
+            if not player then return false, "Player not found." end
+            local inv = player:get_inventory()
+            if inv:contains_item("main", "worldedit:wand") then
+                return true, minetest.colorize("#AAFFAA", "You already have the WorldEdit wand.")
+            end
+            if not inv:room_for_item("main", "worldedit:wand") then
+                return false, minetest.colorize("#FF6666", "No room in your inventory.")
+            end
+            inv:add_item("main", "worldedit:wand")
+            return true, minetest.colorize("#AAFFAA", "WorldEdit wand added. Left-click sets pos1, right-click sets pos2.")
+        end,
+    })
 
     minetest.log("action", "[plextoria_core] WorldEdit access control installed")
 end)
