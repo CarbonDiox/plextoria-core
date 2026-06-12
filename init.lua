@@ -11,7 +11,7 @@ minetest.log("action", "[plextoria_core] Loaded successfully, HTTP API available
 -- Constants
 -- ============================================================
 
-local CORE_VERSION = "1.4.7"
+local CORE_VERSION = "1.5.0"
 minetest.settings:set("motd", "Welcome to Plextoria! Running core v" .. CORE_VERSION)
 
 local API_SECRET  = "plex_int_KJ8mNqR2vX4wZpT6yHsA9bLcDgEuFj3k"
@@ -79,7 +79,40 @@ local GUEST_PRIVS = {}
 
 local CREATOR_EXTRA_PRIVS = {
     fly = true, fast = true, teleport = true, settime = true, setspawn = true,
+    worldedit = true,
 }
+
+-- ============================================================
+-- WorldEdit access control
+-- Basic commands: anyone holding the worldedit priv (creator + admin).
+-- Advanced commands: admin + any Builders Club tier (flat unlock).
+-- RCE commands (/lua, /luatransform): denied to everyone, always.
+-- ============================================================
+
+local WORLDEDIT_ADVANCED_BADGES = {
+    ["administrator"]            = true,
+    ["builders-club"]            = true,
+    ["turbo-builders-club"]      = true,
+    ["outrageous-builders-club"] = true,
+}
+
+-- Commands gated behind WORLDEDIT_ADVANCED_BADGES (names without leading slash).
+local WORLDEDIT_ADVANCED_COMMANDS = {
+    "copy", "move", "stack", "stack2",
+    "stretch", "transpose", "flip", "rotate", "orient", "spiral",
+    "save", "allocate", "load", "restore",
+    "mtschemcreate", "mtschemplace", "mtschemprob",
+    "suppress", "highlight", "hide", "clearobjects",
+}
+
+-- Commands denied to absolutely everyone (server-side RCE).
+local WORLDEDIT_DENIED_COMMANDS = {
+    "lua", "luatransform",
+}
+
+-- Max region volume (in nodes) an advanced command may operate on, by tier.
+local WORLDEDIT_VOLUME_CAP_BC    = 500000  -- Builders Club tiers + admin
+local WORLDEDIT_VOLUME_CAP_BASIC = 100000  -- creator without Builders Club
 
 -- Badges that grant access to /sethome and /home
 local HOME_ELIGIBLE_BADGES = {
@@ -167,6 +200,26 @@ local function number_to_rgb(n)
     return math.floor(n / 0x10000) % 0x100,
            math.floor(n / 0x100)   % 0x100,
            n % 0x100
+end
+
+-- Returns true if the player's badges grant advanced WorldEdit access.
+local function player_has_worldedit_advanced(name)
+    local session = player_sessions[name]
+    if not session then return false end
+    local badges = session.badges or {}
+    local slug_set, _ = parse_badges(badges)
+    for slug, _ in pairs(WORLDEDIT_ADVANCED_BADGES) do
+        if slug_set[slug] then return true end
+    end
+    return false
+end
+
+-- Returns the advanced-command volume cap (nodes) for this player.
+local function worldedit_volume_cap(name)
+    if player_has_worldedit_advanced(name) then
+        return WORLDEDIT_VOLUME_CAP_BC
+    end
+    return WORLDEDIT_VOLUME_CAP_BASIC
 end
 
 local function get_privs_for_badges(badges)
@@ -472,6 +525,55 @@ end
 -- ============================================================
 -- Player join
 -- ============================================================
+
+minetest.register_on_mods_loaded(function()
+    -- Hard-deny RCE commands for everyone.
+    for _, cmd in ipairs(WORLDEDIT_DENIED_COMMANDS) do
+        local key = "/" .. cmd
+        if minetest.chatcommands[key] then
+            minetest.override_chatcommand(key, {
+                privs = { server = true },
+                description = "Disabled on Plextoria.",
+                func = function(name)
+                    return false, minetest.colorize("#FF6666", "This command is disabled on Plextoria.")
+                end,
+            })
+        end
+    end
+
+    -- Gate advanced commands behind Builders Club / admin, with a tiered volume cap.
+    for _, cmd in ipairs(WORLDEDIT_ADVANCED_COMMANDS) do
+        local key = "/" .. cmd
+        local original = minetest.chatcommands[key]
+        if original then
+            local original_func = original.func
+            minetest.override_chatcommand(key, {
+                params      = original.params,
+                description = original.description,
+                privs       = { worldedit = true },
+                func = function(name, param)
+                    if not player_has_worldedit_advanced(name) then
+                        return false, minetest.colorize("#FF6666",
+                            "//" .. cmd .. " is a Builders Club feature. Upgrade to unlock advanced WorldEdit.")
+                    end
+                    local pos1 = worldedit.pos1 and worldedit.pos1[name]
+                    local pos2 = worldedit.pos2 and worldedit.pos2[name]
+                    if pos1 and pos2 then
+                        local vol = worldedit.volume(pos1, pos2)
+                        local cap = worldedit_volume_cap(name)
+                        if vol > cap then
+                            return false, minetest.colorize("#FF6666",
+                                "Region too large: " .. vol .. " nodes (limit " .. cap .. "). Select a smaller area.")
+                        end
+                    end
+                    return original_func(name, param)
+                end,
+            })
+        end
+    end
+
+    minetest.log("action", "[plextoria_core] WorldEdit access control installed")
+end)
 
 minetest.register_on_joinplayer(function(player)
     local name = player:get_player_name()

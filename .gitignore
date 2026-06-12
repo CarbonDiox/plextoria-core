@@ -1,0 +1,7 @@
+# Player skin textures are user data, generated at runtime, not source.
+textures/
+
+# Editor / OS cruft
+*~
+*.swp
+.DS_Store
