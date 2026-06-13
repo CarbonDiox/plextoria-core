@@ -11,7 +11,7 @@ minetest.log("action", "[plextoria_core] Loaded successfully, HTTP API available
 -- Constants
 -- ============================================================
 
-local CORE_VERSION = "1.5.1"
+local CORE_VERSION = "1.6.0"
 minetest.settings:set("motd", "Welcome to Plextoria! Running core v" .. CORE_VERSION)
 
 local API_SECRET  = "plex_int_KJ8mNqR2vX4wZpT6yHsA9bLcDgEuFj3k"
@@ -886,4 +886,114 @@ minetest.register_globalstep(function(dtime)
             end
         end
     end
+end)
+
+
+-- ============================================================
+-- Ambient mob spawning (Plextoria) -- manual spawner
+-- The stock mobs_animal ambient spawner does not fire on this 5.4.1
+-- server, so we place animals ourselves on a timer using
+-- minetest.add_entity (confirmed working). Gated by the per-world
+-- "mobs_enabled" flag (default on) so the creator dashboard can toggle it.
+-- No-ops in worlds without the mob mods.
+-- ============================================================
+minetest.register_on_mods_loaded(function()
+    if not minetest.registered_entities["mobs_animal:cow"] then
+        minetest.log("action", "[plextoria_core] Mob mods absent, skipping ambient spawner")
+        return
+    end
+
+    local SPAWN_INTERVAL    = 15
+    local WORLD_MOB_CAP     = 12
+    local PER_PLAYER_CHANCE = 0.5
+    local RING_MIN          = 16
+    local RING_MAX          = 28
+    local SURFACE_SCAN      = 24
+    local DAY_START         = 0.2
+    local DAY_END           = 0.8
+
+    local SPAWN_LIST = {
+        {name = "mobs_animal:sheep_white", weight = 10},
+        {name = "mobs_animal:cow",         weight = 8},
+        {name = "mobs_animal:chicken",     weight = 9},
+        {name = "mobs_animal:bunny",       weight = 5},
+        {name = "mobs_animal:kitten",      weight = 3},
+        {name = "mobs_animal:pumba",       weight = 3},
+        {name = "mobs_animal:panda",       weight = 2},
+        {name = "mobs_animal:rat",         weight = 4},
+        {name = "mobs_animal:penguin",     weight = 2},
+    }
+    local total_weight = 0
+    for _, e in ipairs(SPAWN_LIST) do total_weight = total_weight + e.weight end
+
+    local function pick_animal()
+        local r = math.random() * total_weight
+        local acc = 0
+        for _, e in ipairs(SPAWN_LIST) do
+            acc = acc + e.weight
+            if r <= acc then return e.name end
+        end
+        return SPAWN_LIST[1].name
+    end
+
+    local function count_animals()
+        local n = 0
+        for _, obj in pairs(minetest.luaentities) do
+            if obj.name and obj.name:find("^mobs_animal:") then
+                n = n + 1
+            end
+        end
+        return n
+    end
+
+    local function find_surface(px, pz, base_y)
+        for dy = SURFACE_SCAN, -SURFACE_SCAN, -1 do
+            local y = base_y + dy
+            local ground = minetest.get_node({x = px, y = y, z = pz})
+            local above  = minetest.get_node({x = px, y = y + 1, z = pz})
+            if (ground.name == "default:dirt_with_grass"
+                or ground.name == "default:dirt"
+                or ground.name == "default:dirt_with_dry_grass")
+                and above.name == "air" then
+                return {x = px, y = y + 1, z = pz}
+            end
+        end
+        return nil
+    end
+
+    local function mobs_enabled()
+        local v = minetest.settings:get_bool("mobs_enabled")
+        if v == nil then return true end
+        return v
+    end
+
+    local timer = 0
+    minetest.register_globalstep(function(dtime)
+        timer = timer + dtime
+        if timer < SPAWN_INTERVAL then return end
+        timer = 0
+
+        if not mobs_enabled() then return end
+
+        local tod = minetest.get_timeofday()
+        if tod < DAY_START or tod > DAY_END then return end
+
+        if count_animals() >= WORLD_MOB_CAP then return end
+
+        for _, player in ipairs(minetest.get_connected_players()) do
+            if math.random() <= PER_PLAYER_CHANCE then
+                local ppos = player:get_pos()
+                local angle = math.random() * math.pi * 2
+                local dist = math.random(RING_MIN, RING_MAX)
+                local px = math.floor(ppos.x + math.cos(angle) * dist)
+                local pz = math.floor(ppos.z + math.sin(angle) * dist)
+                local spos = find_surface(px, pz, math.floor(ppos.y))
+                if spos then
+                    minetest.add_entity(spos, pick_animal())
+                end
+            end
+        end
+    end)
+
+    minetest.log("action", "[plextoria_core] Manual ambient spawner active")
 end)
