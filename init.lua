@@ -11,7 +11,7 @@ minetest.log("action", "[plextoria_core] Loaded successfully, HTTP API available
 -- Constants
 -- ============================================================
 
-local CORE_VERSION = "1.6.0"
+local CORE_VERSION = "1.7.0"
 minetest.settings:set("motd", "Welcome to Plextoria! Running core v" .. CORE_VERSION)
 
 local API_SECRET  = "plex_int_KJ8mNqR2vX4wZpT6yHsA9bLcDgEuFj3k"
@@ -25,6 +25,24 @@ local WORLD_CREATOR = minetest.settings:get("world_creator")
 
 local MOD_PATH      = minetest.get_modpath("plextoria_core")
 local TEXTURES_PATH = MOD_PATH .. "/textures/"
+
+-- Snapshot of skin files present at world startup. Minetest 5.4.1 freezes its
+-- media set at boot (no dynamic_add_media until 5.5), so only skins that existed
+-- when the world started can actually render. A skin file written to disk after
+-- startup is on disk but invisible to the engine until the next world restart.
+-- We snapshot the renderable set here, at mod load, and gate custom skins on it.
+local startup_skins = {}
+do
+    local files = minetest.get_dir_list(TEXTURES_PATH, false)
+    if files then
+        for _, fname in ipairs(files) do
+            if fname:match("^player_.+%.png$") then
+                startup_skins[fname] = true
+            end
+        end
+    end
+    minetest.log("action", "[plextoria_core] Snapshotted " .. tostring(#(minetest.get_dir_list(TEXTURES_PATH, false) or {})) .. " texture files at startup")
+end
 
 -- World settings
 local ENABLE_SPRINT      = minetest.settings:get("enable_sprint") ~= "false"
@@ -169,11 +187,17 @@ local MAX_CHAT_LINES   = 6
 -- ============================================================
 
 local function get_skin_texture(username)
-    local skin_file = TEXTURES_PATH .. "player_" .. username .. ".png"
-    if io.open(skin_file, "r") then
-        return "player_" .. username .. ".png"
+    local fname = "player_" .. username .. ".png"
+    -- Only return a custom skin if it was in the engine's startup media set.
+    -- The file may exist on disk (orchestrator wrote it) but if it was not
+    -- present at world boot, referencing it makes the engine fail the texture
+    -- load and broadcast an error to every connected client. Falling back to
+    -- the default skin (always in the startup set) avoids that. The real skin
+    -- renders after the next world restart, when the snapshot includes it.
+    if startup_skins[fname] then
+        return fname
     end
-    minetest.log("warning", "[plextoria_core] Skin file missing for " .. username .. ", using default")
+    minetest.log("action", "[plextoria_core] Skin for " .. username .. " not in startup media set, using default until restart")
     return "plextoria_default_skin.png"
 end
 
